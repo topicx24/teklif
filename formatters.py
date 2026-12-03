@@ -1,0 +1,50 @@
+from __future__ import annotations
+
+from decimal import Decimal, InvalidOperation
+
+
+PARA_BIRIMI = Decimal("0.01")
+
+
+def sayi_oku(deger: object) -> Decimal:
+    if isinstance(deger, Decimal):
+        return deger
+    if deger is None:
+        raise ValueError("Boş değer")
+
+    temiz = str(deger).strip()
+    temiz = temiz.replace("\u00a0", " ").replace("₺", "").replace("TL", "").replace("tl", "")
+    temiz = temiz.replace(" ", "").replace("_", "")
+    if not temiz:
+        raise ValueError("Boş değer")
+
+    if "," in temiz and "." in temiz:
+        if temiz.rfind(",") > temiz.rfind("."):
+            temiz = temiz.replace(".", "").replace(",", ".")
+        else:
+            temiz = temiz.replace(",", "")
+    elif "," in temiz:
+        temiz = temiz.replace(".", "").replace(",", ".")
+    else:
+        parcalar = temiz.split(".")
+        if len(parcalar) == 2 and len(parcalar[1]) == 3:
+            temiz = "".join(parcalar)
+
+    try:
+        return Decimal(temiz)
+    except InvalidOperation as hata:
+        raise ValueError("Geçerli bir sayı değil") from hata
+
+
+def tl_format(tutar: Decimal | float | int) -> str:
+    if not isinstance(tutar, Decimal):
+        tutar = Decimal(str(tutar))
+    tutar = tutar.quantize(PARA_BIRIMI)
+    metin = f"{tutar:,.2f}"
+    return metin.replace(",", "X").replace(".", ",").replace("X", ".") + " TL"
+
+
+def ondalik_goster(deger: Decimal | float | int) -> str:
+    if not isinstance(deger, Decimal):
+        deger = Decimal(str(deger))
+    return f"{deger.quantize(PARA_BIRIMI):.2f}".replace(".", ",")
