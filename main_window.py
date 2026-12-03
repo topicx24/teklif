@@ -28,8 +28,9 @@ class TeklifUygulamasi:
         self._varsayilan_katalog_yukle()
 
     def _arayuz_olustur(self) -> None:
-        ana = ttk.Frame(self.root, padding=14)
-        ana.pack(fill="both", expand=True)
+        self.ana_cerceve = ttk.Frame(self.root, padding=14)
+        self.ana_cerceve.pack(fill="both", expand=True)
+        ana = self.ana_cerceve
 
         marka_kutu = ttk.LabelFrame(ana, text="Marka Katalogları", padding=8)
         marka_kutu.pack(fill="x", pady=(0, 10))
@@ -158,7 +159,6 @@ class TeklifUygulamasi:
             if _event is None:
                 messagebox.showinfo("Seçim Yok", "Düzenlemek için listeden bir kalem seçin.")
             return
-
         item_id = secilenler[0]
         index = self.tablo.index(item_id)
         if not 0 <= index < len(self.kalemler):
@@ -174,23 +174,18 @@ class TeklifUygulamasi:
 
         cerceve = ttk.Frame(pencere, padding=14)
         cerceve.pack(fill="both", expand=True)
-
         ttk.Label(cerceve, text="Açıklama:").grid(row=0, column=0, sticky="w", pady=(0, 8))
         ad_var = tk.StringVar(value=kalem["ad"])
         ttk.Entry(cerceve, textvariable=ad_var, width=38).grid(row=0, column=1, sticky="ew", pady=(0, 8))
-
         ttk.Label(cerceve, text="Birim:").grid(row=1, column=0, sticky="w", pady=(0, 8))
         birim_var = tk.StringVar(value=kalem["birim"])
         ttk.Combobox(cerceve, textvariable=birim_var, values=["Adet", "Saat", "Gün", "Ay", "Proje", "Paket"], width=14, state="readonly").grid(row=1, column=1, sticky="w", pady=(0, 8))
-
         ttk.Label(cerceve, text="Miktar:").grid(row=2, column=0, sticky="w", pady=(0, 8))
         miktar_var = tk.StringVar(value=ondalik_goster(kalem["miktar"]).replace(",00", ""))
         ttk.Entry(cerceve, textvariable=miktar_var, width=16).grid(row=2, column=1, sticky="w", pady=(0, 8))
-
         ttk.Label(cerceve, text="Birim Fiyat (TL):").grid(row=3, column=0, sticky="w", pady=(0, 8))
         fiyat_var = tk.StringVar(value=ondalik_goster(kalem["birim_fiyat"]))
         ttk.Entry(cerceve, textvariable=fiyat_var, width=16).grid(row=3, column=1, sticky="w", pady=(0, 8))
-
         ttk.Label(cerceve, text="İskonto (%):").grid(row=4, column=0, sticky="w", pady=(0, 12))
         iskonto_var = tk.StringVar(value=ondalik_goster(kalem["iskonto_orani"]).replace(",00", ""))
         ttk.Entry(cerceve, textvariable=iskonto_var, width=16).grid(row=4, column=1, sticky="w", pady=(0, 12))
@@ -213,7 +208,6 @@ class TeklifUygulamasi:
             if not 0 <= yeni_iskonto <= 100:
                 messagebox.showwarning("Geçersiz İskonto", "İskonto oranı %0 ile %100 arasında olmalıdır.", parent=pencere)
                 return
-
             kalem.update(ad=yeni_ad, birim=birim_var.get(), miktar=yeni_miktar, birim_fiyat=yeni_fiyat, iskonto_orani=yeni_iskonto)
             self._kalem_tutarlarini_hesapla(kalem)
             self._tablo_satirini_yenile(item_id, kalem)
@@ -268,10 +262,7 @@ class TeklifUygulamasi:
             messagebox.showerror("Katalog Hatası", f"{marka_adi} dosyası okunamadı:\n{hata}")
 
     def marka_dosya_sec_ve_yukle(self, marka_adi: str) -> None:
-        yol = filedialog.askopenfilename(
-            title=f"{marka_adi} Fiyat Listesi Dosyası Seç",
-            filetypes=[("Excel ve CSV Dosyaları", "*.xlsx *.xls *.csv"), ("Excel Dosyaları", "*.xlsx *.xls"), ("CSV Dosyaları", "*.csv")],
-        )
+        yol = filedialog.askopenfilename(title=f"{marka_adi} Fiyat Listesi Dosyası Seç", filetypes=[("Excel ve CSV Dosyaları", "*.xlsx *.xls *.csv"), ("Excel Dosyaları", "*.xlsx *.xls"), ("CSV Dosyaları", "*.csv")])
         if yol:
             self._marka_katalogunu_oku(marka_adi, Path(yol))
 
@@ -285,17 +276,14 @@ class TeklifUygulamasi:
         if not aranan:
             messagebox.showinfo("Kod Girin", "Lütfen aranacak bir ürün kodu girin.")
             return
-
         marka = self.aktif_marka_adi()
         katalog = self.markalar.get(marka)
         if not katalog or not katalog.urunler:
             messagebox.showwarning("Katalog Yok", f"Önce '{marka}' sekmesi için Excel veya CSV kataloğu yükleyin.")
             return
-
         if aranan in katalog.urunler:
             self._urun_bilgisini_doldur(katalog.urunler[aranan])
             return
-
         eslesenler = [u for k, u in katalog.urunler.items() if aranan in k or aranan in u.aciklama.upper()]
         if len(eslesenler) == 1:
             self._urun_bilgisini_doldur(eslesenler[0])
@@ -310,13 +298,11 @@ class TeklifUygulamasi:
         if not katalog or not katalog.urunler:
             messagebox.showwarning("Katalog Yok", f"Önce '{marka}' sekmesi için Excel veya CSV kataloğu yükleyin.")
             return
-
         pencere = tk.Toplevel(self.root)
         pencere.title(f"{marka} Katalogda Ürün Ara")
         pencere.geometry("840x430")
         pencere.transient(self.root)
         pencere.grab_set()
-
         ust = ttk.Frame(pencere, padding=10)
         ust.pack(fill="x")
         ttk.Label(ust, text=f"{marka} Kod / Açıklama:").pack(side="left", padx=(0, 6))
@@ -324,7 +310,6 @@ class TeklifUygulamasi:
         arama_entry = ttk.Entry(ust, textvariable=arama_var)
         arama_entry.pack(side="left", fill="x", expand=True)
         arama_entry.focus_set()
-
         tablo = ttk.Treeview(pencere, columns=("kod", "aciklama", "fiyat"), show="headings", height=14)
         tablo.heading("kod", text="Ürün Kodu")
         tablo.heading("aciklama", text="Açıklama")
@@ -332,12 +317,10 @@ class TeklifUygulamasi:
         tablo.column("kod", width=180, anchor="w")
         tablo.column("aciklama", width=500, anchor="w")
         tablo.column("fiyat", width=130, anchor="e")
-
         kaydirma = ttk.Scrollbar(pencere, orient="vertical", command=tablo.yview)
         tablo.configure(yscrollcommand=kaydirma.set)
         tablo.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=(0, 10))
         kaydirma.pack(side="right", fill="y", padx=(0, 10), pady=(0, 10))
-
         eslesmeler: dict[str, KatalogUrunu] = {}
 
         def listeyi_guncelle(*_args) -> None:
@@ -378,7 +361,6 @@ class TeklifUygulamasi:
         if not ad:
             messagebox.showwarning("Eksik Bilgi", "Lütfen bir ürün veya hizmet açıklaması girin.")
             return
-
         try:
             miktar = float(sayi_oku(self.miktar_var.get()))
             birim_fiyat = float(sayi_oku(self.fiyat_var.get()))
@@ -386,25 +368,17 @@ class TeklifUygulamasi:
         except ValueError:
             messagebox.showerror("Hatalı Değer", "Miktar, birim fiyat ve iskonto alanlarına geçerli sayı girin.")
             return
-
         if miktar <= 0 or birim_fiyat < 0:
             messagebox.showwarning("Geçersiz Değer", "Miktar sıfırdan büyük, birim fiyat negatif olmamalıdır.")
             return
         if not 0 <= iskonto <= 100:
             messagebox.showwarning("Geçersiz İskonto", "Kalem iskontosu %0 ile %100 arasında olmalıdır.")
             return
-
-        kalem = {
-            "marka": marka, "kod": kod, "ad": ad, "birim": self.birim_var.get(),
-            "miktar": miktar, "birim_fiyat": birim_fiyat, "iskonto_orani": iskonto,
-            "brut_tutar": 0.0, "iskonto_tutari": 0.0, "net_tutar": 0.0,
-        }
+        kalem = {"marka": marka, "kod": kod, "ad": ad, "birim": self.birim_var.get(), "miktar": miktar, "birim_fiyat": birim_fiyat, "iskonto_orani": iskonto, "brut_tutar": 0.0, "iskonto_tutari": 0.0, "net_tutar": 0.0}
         self._kalem_tutarlarini_hesapla(kalem)
         self.kalemler.append(kalem)
-
         item_id = self.tablo.insert("", "end", values=("",) * 8)
         self._tablo_satirini_yenile(item_id, kalem)
-
         self.kod_var.set("")
         self.ad_var.set("")
         self.miktar_var.set("1")
@@ -418,7 +392,6 @@ class TeklifUygulamasi:
         if not secilenler:
             messagebox.showinfo("Seçim Yok", "Silmek için listeden bir kalem seçin.")
             return
-
         indeksler = sorted((self.tablo.index(item) for item in secilenler), reverse=True)
         for item in secilenler:
             self.tablo.delete(item)
@@ -438,13 +411,11 @@ class TeklifUygulamasi:
             kdv = max(0.0, min(100.0, float(sayi_oku(self.kdv_var.get()))))
         except ValueError:
             kdv = 0.0
-
         brut = sum(k["brut_tutar"] for k in self.kalemler)
         iskonto = sum(k["iskonto_tutari"] for k in self.kalemler)
         ara = sum(k["net_tutar"] for k in self.kalemler)
         kdv_tutari = ara * (kdv / 100.0)
         genel = ara + kdv_tutari
-
         self.brut_toplam_lbl.config(text=f"Brüt Toplam: {tl_format(brut)}")
         self.iskonto_tutar_lbl.config(text=f"Toplam Kalem İskontosu: -{tl_format(iskonto)}")
         self.net_ara_toplam_lbl.config(text=f"Net Ara Toplam: {tl_format(ara)}")

@@ -6,23 +6,22 @@ import os
 import tempfile
 import webbrowser
 from pathlib import Path
-from tkinter import filedialog, messagebox
+from tkinter import filedialog, messagebox, ttk
 
 from formatters import tl_format
 
 
 def ekle_teklif_araclari(app) -> None:
     """Ana pencerenin altına kayıt, açma ve yazdırma butonlarını ekler."""
-    bar = app.root.nametowidget(".")
-
-    import tkinter as tk
-    from tkinter import ttk
-
     if hasattr(app, "teklif_islem_cercevesi"):
         app.teklif_islem_cercevesi.destroy()
 
-    app.teklif_islem_cercevesi = ttk.Frame(app.root, padding=(14, 0, 14, 10))
+    sahip = getattr(app, "ana_cerceve", app.root)
+
+    app.teklif_islem_cercevesi = ttk.Frame(sahip, padding=(0, 8, 0, 0))
     app.teklif_islem_cercevesi.pack(fill="x", side="bottom")
+
+    ttk.Separator(sahip, orient="horizontal").pack(fill="x", side="bottom", pady=(4, 0))
 
     ttk.Button(app.teklif_islem_cercevesi, text="Teklif Kaydet", command=lambda: teklif_kaydet(app)).pack(side="left")
     ttk.Button(app.teklif_islem_cercevesi, text="Teklif Aç", command=lambda: teklif_ac(app)).pack(side="left", padx=(8, 0))
