@@ -1,14 +1,14 @@
 from __future__ import annotations
 
+from decimal import Decimal
 import html
 import json
-import os
 import tempfile
 import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from formatters import tl_format
+from formatters import PARA_BIRIMI, ondalik_goster, sayi_oku, tl_format
 
 
 def ekle_teklif_araclari(app) -> None:
@@ -39,9 +39,9 @@ def _teklif_verisi(app) -> dict:
                 "kod": kalem["kod"],
                 "ad": kalem["ad"],
                 "birim": kalem["birim"],
-                "miktar": float(kalem["miktar"]),
-                "birim_fiyat": float(kalem["birim_fiyat"]),
-                "iskonto_orani": float(kalem["iskonto_orani"]),
+                "miktar": str(kalem["miktar"]),
+                "birim_fiyat": str(kalem["birim_fiyat"]),
+                "iskonto_orani": str(kalem["iskonto_orani"]),
             }
             for kalem in app.kalemler
         ],
@@ -99,12 +99,12 @@ def teklif_ac(app) -> None:
                 "kod": str(satir.get("kod", "")),
                 "ad": str(satir.get("ad", "")),
                 "birim": str(satir.get("birim", "Adet")),
-                "miktar": float(satir["miktar"]),
-                "birim_fiyat": float(satir["birim_fiyat"]),
-                "iskonto_orani": float(satir.get("iskonto_orani", 0)),
-                "brut_tutar": 0.0,
-                "iskonto_tutari": 0.0,
-                "net_tutar": 0.0,
+                "miktar": sayi_oku(satir["miktar"]),
+                "birim_fiyat": sayi_oku(satir["birim_fiyat"]),
+                "iskonto_orani": sayi_oku(satir.get("iskonto_orani", 0)),
+                "brut_tutar": Decimal("0.00"),
+                "iskonto_tutari": Decimal("0.00"),
+                "net_tutar": Decimal("0.00"),
             }
             app._kalem_tutarlarini_hesapla(kalem)
             app.kalemler.append(kalem)
@@ -117,26 +117,21 @@ def teklif_ac(app) -> None:
         messagebox.showerror("Dosya Hatası", f"Teklif açılamadı:\n{hata}", parent=app.root)
 
 
-def _ondalik_metin(deger: float) -> str:
-    metin = f"{deger:.2f}".replace(".", ",")
-    return metin[:-3] if metin.endswith(",00") else metin
-
-
 def teklif_yazdir(app) -> None:
     if not app.kalemler:
         messagebox.showwarning("Boş Teklif", "Yazdırmadan önce en az bir kalem ekleyin.", parent=app.root)
         return
 
-    brut = sum(k["brut_tutar"] for k in app.kalemler)
-    iskonto = sum(k["iskonto_tutari"] for k in app.kalemler)
-    ara = sum(k["net_tutar"] for k in app.kalemler)
+    brut = sum((k["brut_tutar"] for k in app.kalemler), Decimal("0.00"))
+    iskonto = sum((k["iskonto_tutari"] for k in app.kalemler), Decimal("0.00"))
+    ara = sum((k["net_tutar"] for k in app.kalemler), Decimal("0.00"))
 
     try:
-        kdv = max(0.0, min(100.0, float(app.kdv_var.get().replace(",", "."))))
+        kdv = max(Decimal("0"), min(Decimal("100"), sayi_oku(app.kdv_var.get())))
     except ValueError:
-        kdv = 0.0
+        kdv = Decimal("0")
 
-    kdv_tutari = ara * kdv / 100.0
+    kdv_tutari = (ara * kdv / Decimal("100")).quantize(PARA_BIRIMI)
     genel = ara + kdv_tutari
 
     satirlar = []
@@ -157,9 +152,9 @@ def teklif_yazdir(app) -> None:
             kod=html.escape(str(kalem["kod"] or "-")),
             ad=html.escape(str(kalem["ad"])),
             birim=html.escape(str(kalem["birim"])),
-            miktar=_ondalik_metin(float(kalem["miktar"])),
+            miktar=ondalik_goster(kalem["miktar"], sifirlari_gizle=True),
             birim_fiyat=html.escape(tl_format(kalem["birim_fiyat"])),
-            iskonto=_ondalik_metin(float(kalem["iskonto_orani"])),
+            iskonto=ondalik_goster(kalem["iskonto_orani"], sifirlari_gizle=True),
             net_tutar=html.escape(tl_format(kalem["net_tutar"])),
         ))
 
@@ -177,10 +172,11 @@ table {{ width: 100%; border-collapse: collapse; }}
 th, td {{ border: 1px solid #777; padding: 5px; }}
 th {{ background: #eee; }}
 .sag {{ text-align: right; white-space: nowrap; }}
-.ozet {{ width: 55mm; margin-left: auto; margin-top: 7mm; }}
+.ozet {{ width: 65mm; margin-left: auto; margin-top: 7mm; }}
 .ozet td {{ border: 0; padding: 3px; }}
 .genel {{ font-size: 13pt; font-weight: bold; }}
-@media print {{ button {{ display: none; }} }}
+.btn-yazdir {{ margin-top: 10mm; padding: 8px 16px; font-size: 11pt; cursor: pointer; }}
+@media print {{ .btn-yazdir {{ display: none; }} }}
 </style>
 </head>
 <body>
@@ -200,7 +196,7 @@ th {{ background: #eee; }}
 <tr><td>KDV (%{kdv})</td><td class="sag">+{kdv_tutar}</td></tr>
 <tr class="genel"><td>GENEL TOPLAM</td><td class="sag">{genel}</td></tr>
 </table>
-<button onclick="window.print()">Yazdır</button>
+<button class="btn-yazdir" onclick="window.print()">Yazdır / PDF Kaydet</button>
 </body>
 </html>""".format(
         teklif_no=html.escape(app.teklif_no_var.get().strip()),
@@ -209,7 +205,7 @@ th {{ background: #eee; }}
         brut=html.escape(tl_format(brut)),
         iskonto=html.escape(tl_format(iskonto)),
         ara=html.escape(tl_format(ara)),
-        kdv=_ondalik_metin(kdv),
+        kdv=ondalik_goster(kdv, sifirlari_gizle=True),
         kdv_tutar=html.escape(tl_format(kdv_tutari)),
         genel=html.escape(tl_format(genel)),
     )
@@ -217,12 +213,6 @@ th {{ background: #eee; }}
     yol = Path(tempfile.gettempdir()) / f"teklif_{app.teklif_no_var.get().strip() or 'teklif'}_.html"
     try:
         yol.write_text(belge, encoding="utf-8")
-        if os.name == "nt":
-            try:
-                os.startfile(str(yol), "print")
-                return
-            except (AttributeError, OSError):
-                pass
         webbrowser.open(yol.as_uri())
     except Exception as hata:
         messagebox.showerror("Yazdırma Hatası", f"Yazdırma önizlemesi açılamadı:\n{hata}", parent=app.root)
