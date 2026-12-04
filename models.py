@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
 
 
 @dataclass
@@ -8,7 +9,7 @@ class KatalogUrunu:
     marka: str
     urun_kodu: str
     aciklama: str
-    fiyat: float
+    fiyat: Decimal
 
 
 @dataclass
