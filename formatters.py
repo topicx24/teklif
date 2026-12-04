@@ -44,7 +44,10 @@ def tl_format(tutar: Decimal | float | int) -> str:
     return metin.replace(",", "X").replace(".", ",").replace("X", ".") + " TL"
 
 
-def ondalik_goster(deger: Decimal | float | int) -> str:
+def ondalik_goster(deger: Decimal | float | int, sifirlari_gizle: bool = False) -> str:
     if not isinstance(deger, Decimal):
         deger = Decimal(str(deger))
-    return f"{deger.quantize(PARA_BIRIMI):.2f}".replace(".", ",")
+    metin = f"{deger.quantize(PARA_BIRIMI):.2f}".replace(".", ",")
+    if sifirlari_gizle and metin.endswith(",00"):
+        return metin[:-3]
+    return metin
