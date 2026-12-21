@@ -11,32 +11,15 @@ import pandas as pd
 from formatters import sayi_oku
 from models import KatalogUrunu
 
-# TL/km kablo fiyatlarını otomatik 1000'e bölerek metre fiyatına çevirir
 KM_FIYATINI_METREYE_CEVIR = True
-
-# XML 1.0 için geçersiz kontrol karakterlerini temizleyen ifade
 _GECERSIZ_XML_KARAKTERLERI = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
-
-_BASLIK_KELIMELERI = (
-    "kod",
-    "açıkl",
-    "acik",
-    "fiyat",
-    "ürün",
-    "urun",
-    "marka",
-    "kesit",
-    "birim",
-)
 
 
 def _xlsx_xml_onar(dosya_yolu: str | Path) -> io.BytesIO:
-    """Bozuk XML karakterleri içeren .xlsx dosyalarını bellekte onarır."""
     tampon = io.BytesIO()
-    with (
-        zipfile.ZipFile(dosya_yolu, "r") as kaynak_zip,
-        zipfile.ZipFile(tampon, "w", zipfile.ZIP_DEFLATED) as hedef_zip,
-    ):
+    with zipfile.ZipFile(dosya_yolu, "r") as kaynak_zip, zipfile.ZipFile(
+        tampon, "w", zipfile.ZIP_DEFLATED
+    ) as hedef_zip:
         for oge in kaynak_zip.infolist():
             veri = kaynak_zip.read(oge.filename)
             if oge.filename.endswith((".xml", ".rels")):
@@ -56,61 +39,94 @@ def _kod_metni(deger: object) -> str:
     kod = str(deger).strip()
     if kod.endswith(".0"):
         kod = kod[:-2]
-    return kod.strip()
+    return kod
 
 
-def _fiyat_guvenli_oku(
-    ham_deger: object,
-    *,
-    metreye_cevir: bool = False,
-    varsayilan: Decimal = Decimal("0.00"),
-) -> Decimal:
-    if ham_deger is None or pd.isna(ham_deger):
+def _metin_temizle(deger: object) -> str:
+    if pd.isna(deger):
+        return ""
+    return " ".join(str(deger).replace(";", " ").split())
+
+
+def _doviz_algila(metin: str, varsayilan: str = "TL") -> str:
+    m = metin.strip().upper()
+    if not m or m == "NAN":
         return varsayilan
+    if "€" in m or "EUR" in m:
+        return "EUR"
+    if "$" in m or "USD" in m:
+        return "USD"
+    if "₺" in m or "TL" in m or "TRY" in m:
+        return "TL"
+    return varsayilan
+
+
+def _fiyat_oku(deger: object) -> Decimal | None:
+    if deger is None or pd.isna(deger):
+        return None
+    if isinstance(deger, (int, float, Decimal)):
+        try:
+            sonuc = Decimal(str(deger))
+            return sonuc if sonuc.is_finite() else None
+        except InvalidOperation:
+            return None
+
+    metin = str(deger).strip()
+    if not metin:
+        return None
+
     try:
-        fiyat = sayi_oku(ham_deger)
-        if not isinstance(fiyat, Decimal):
-            fiyat = Decimal(str(fiyat))
-        if metreye_cevir and KM_FIYATINI_METREYE_CEVIR:
-            fiyat = (fiyat / Decimal("1000")).quantize(Decimal("0.01"))
-        return max(Decimal("0.00"), fiyat)
+        return sayi_oku(metin)
     except (ValueError, TypeError, InvalidOperation):
-        return varsayilan
+        pass
+
+    temiz = re.sub(r"[^\d,.\-]", "", metin).strip()
+    if not temiz or temiz in {"-", ".", ","}:
+        return None
+    try:
+        return sayi_oku(temiz)
+    except (ValueError, TypeError, InvalidOperation):
+        return None
 
 
-def _sutun_bul(
-    sutunlar: list[str],
-    oncelikli_kelimeler: list[str],
-    varsayilan_indeks: int,
-) -> str:
+def _sutun_bul(sutunlar: list[str], oncelikli_kelimeler: list[str], varsayilan_indeks: int) -> str:
     for kelime in oncelikli_kelimeler:
         for sutun in sutunlar:
             if kelime in sutun.lower():
                 return sutun
-    if len(sutunlar) > varsayilan_indeks:
-        return sutunlar[varsayilan_indeks]
-    return sutunlar[-1]
+    if not sutunlar:
+        return ""
+    return sutunlar[varsayilan_indeks] if len(sutunlar) > varsayilan_indeks else sutunlar[-1]
+
+
+def _opsiyonel_sutun_bul(sutunlar: list[str], anahtar_kelimeler: list[str]) -> str | None:
+    for kelime in anahtar_kelimeler:
+        for sutun in sutunlar:
+            s_low = sutun.lower()
+            if kelime == "ip":
+                if re.search(r"\bip\b", s_low):
+                    return sutun
+            elif kelime in s_low:
+                return sutun
+    return None
 
 
 def _prysmian_listesi_mi(df: pd.DataFrame) -> bool:
-    """Dosyanın içinde Prysmian / Tip/Kesit / TL / km yapısı olup olmadığını kontrol eder."""
     if len(df.columns) < 14:
         return False
     ornek_metin = df.head(100).to_string().lower()
-    return "prysmian" in ornek_metin or (
-        "tip/kesit" in ornek_metin and "tl / km" in ornek_metin
-    )
+    return "prysmian" in ornek_metin or ("tip/kesit" in ornek_metin and "tl / km" in ornek_metin)
 
 
-def _prysmian_ayristir(df: pd.DataFrame, marka: str) -> dict[str, KatalogUrunu]:
+def _prysmian_ayristir(df: pd.DataFrame, marka: str, zorunlu_doviz: str | None = None) -> dict[str, KatalogUrunu]:
     ust_satir = pd.DataFrame([list(df.columns)], columns=df.columns)
-    birlesik_df = pd.concat([ust_satir, df], ignore_index=True)
+    df = pd.concat([ust_satir, df], ignore_index=True)
 
     urunler: dict[str, KatalogUrunu] = {}
     aktif_kablo_tipi = ""
-    birim_etiketi = "TL/m" if KM_FIYATINI_METREYE_CEVIR else "TL/km"
+    doviz = zorunlu_doviz or "TL"
 
-    for satir in birlesik_df.itertuples(index=False):
+    for _, satir in df.iterrows():
         satir_metni = " ".join(str(x) for x in satir if not pd.isna(x)).strip()
         if not satir_metni:
             continue
@@ -118,46 +134,44 @@ def _prysmian_ayristir(df: pd.DataFrame, marka: str) -> dict[str, KatalogUrunu]:
         if "ÜRÜN NO VE RENK KODU ÇİZELGESİ" in satir_metni.upper():
             break
 
-        tip_kesit = _kod_metni(satir[4]) if len(satir) > 4 else ""
-        damar_renk = _kod_metni(satir[5]) if len(satir) > 5 else ""
-        kilif_renk = _kod_metni(satir[6]) if len(satir) > 6 else ""
-        urun_no = _kod_metni(satir[7]) if len(satir) > 7 else ""
-        fiyat_ham = satir[13] if len(satir) > 13 else None
+        tip_kesit = _kod_metni(satir.iloc[4]) if len(satir) > 4 else ""
+        damar_renk = _kod_metni(satir.iloc[5]) if len(satir) > 5 else ""
+        kilif_renk = _kod_metni(satir.iloc[6]) if len(satir) > 6 else ""
+        urun_no = _kod_metni(satir.iloc[7]) if len(satir) > 7 else ""
+        fiyat_ham = satir.iloc[13] if len(satir) > 13 else None
 
-        if not tip_kesit or tip_kesit.lower() in {"tip/kesit", "renk"}:
+        if tip_kesit.lower() in {"tip/kesit", "renk"} or not tip_kesit:
             continue
 
-        # Grup başlığı yakalama
-        tip_kesit_kucuk = tip_kesit.lower()
         if not urun_no and (
-            "kv" in tip_kesit_kucuk
-            or "eca" in tip_kesit_kucuk
-            or "cca" in tip_kesit_kucuk
+            "kv" in tip_kesit.lower()
+            or "eca" in tip_kesit.lower()
+            or "cca" in tip_kesit.lower()
             or "(" in tip_kesit
         ):
-            temiz_tip = re.sub(r"\s+(Eca|Cca.*)$", "", tip_kesit, flags=re.IGNORECASE).strip()
+            temiz_tip = re.sub(r"\s+(Eca|Cca.*)$", "", tip_kesit).strip()
             aktif_kablo_tipi = re.sub(r"\s+", " ", temiz_tip)
             continue
 
-        # Geçerli ürün satırı
         if urun_no.isdigit() and len(urun_no) >= 6 and not pd.isna(fiyat_ham):
-            fiyat = _fiyat_guvenli_oku(
-                fiyat_ham,
-                metreye_cevir=KM_FIYATINI_METREYE_CEVIR,
-                varsayilan=Decimal("-1"),
-            )
-            if fiyat < Decimal("0"):
+            okunan_fiyat = _fiyat_oku(fiyat_ham)
+            if okunan_fiyat is None:
                 continue
+            fiyat = okunan_fiyat
+            if KM_FIYATINI_METREYE_CEVIR:
+                fiyat = (fiyat / Decimal("1000")).quantize(Decimal("0.01"))
 
             detaylar = [p for p in (tip_kesit, damar_renk, kilif_renk) if p and p != "-"]
             detay_metni = " ".join(detaylar)
-            aciklama = f"{aktif_kablo_tipi} - {detay_metni} [{birim_etiketi}]".strip(" -")
+            birim_etiketi = f"{doviz}/m" if KM_FIYATINI_METREYE_CEVIR else f"{doviz}/km"
+            aciklama = _metin_temizle(f"{aktif_kablo_tipi} - {detay_metni} [{birim_etiketi}]".strip(" -"))
 
             urunler[urun_no] = KatalogUrunu(
                 marka=marka,
                 urun_kodu=urun_no,
                 aciklama=aciklama,
                 fiyat=fiyat,
+                para_birimi=doviz,
             )
 
     return urunler
@@ -166,50 +180,62 @@ def _prysmian_ayristir(df: pd.DataFrame, marka: str) -> dict[str, KatalogUrunu]:
 def _basliksiz_kablo_listesi_mi(df: pd.DataFrame) -> bool:
     if len(df.columns) < 3:
         return False
+    baslik_kelimeleri = (
+        "kod",
+        "açıkl",
+        "acik",
+        "fiyat",
+        "ürün",
+        "urun",
+        "marka",
+        "kesit",
+        "birim",
+        "döviz",
+        "doviz",
+    )
     sutun_adlari = " ".join(str(s).lower() for s in df.columns)
-    if any(k in sutun_adlari for k in _BASLIK_KELIMELERI):
+    if any(k in sutun_adlari for k in baslik_kelimeleri):
         return False
-    try:
-        sayi_oku(df.columns[-1])
-        return True
-    except (ValueError, TypeError, InvalidOperation):
-        return False
+    return _fiyat_oku(df.columns[-1]) is not None
 
 
-def df_katalog_ayristir(df: pd.DataFrame, marka: str) -> dict[str, KatalogUrunu]:
-    temiz_df = df.dropna(how="all").copy()
-    if temiz_df.empty or len(temiz_df.columns) == 0:
+def df_katalog_ayristir(df: pd.DataFrame, marka: str, zorunlu_doviz: str | None = None) -> dict[str, KatalogUrunu]:
+    df = df.dropna(how="all").copy()
+    if df.empty or not len(df.columns):
         return {}
 
-    # 1. Türk Prysmian özel katalog yapısı
-    if _prysmian_listesi_mi(temiz_df):
-        return _prysmian_ayristir(temiz_df, marka)
+    if _prysmian_listesi_mi(df):
+        return _prysmian_ayristir(df, marka, zorunlu_doviz)
 
-    # 2. Başlıksız kablo/kesit listesi formatı (Tip, Teknik Bilgi, Kesit, Fiyat)
-    if _basliksiz_kablo_listesi_mi(temiz_df):
-        ust_satir = pd.DataFrame([list(temiz_df.columns)], columns=temiz_df.columns)
-        birlesik_df = pd.concat([ust_satir, temiz_df], ignore_index=True)
+    if _basliksiz_kablo_listesi_mi(df):
+        ust_satir = pd.DataFrame([list(df.columns)], columns=df.columns)
+        df = pd.concat([ust_satir, df], ignore_index=True)
 
         urunler: dict[str, KatalogUrunu] = {}
-        kolon_sayisi = len(birlesik_df.columns)
-
-        for satir in birlesik_df.itertuples(index=False):
-            tip = _kod_metni(satir[0])
+        for _, satir in df.iterrows():
+            tip = _kod_metni(satir.iloc[0])
             if not tip:
                 continue
 
-            if kolon_sayisi >= 4:
-                teknik = "" if pd.isna(satir[1]) else str(satir[1]).strip()
-                kesit = _kod_metni(satir[2])
-                fiyat_ham = satir[3]
+            if len(df.columns) >= 4:
+                teknik = _metin_temizle(satir.iloc[1])
+                kesit = _kod_metni(satir.iloc[2])
+                fiyat_ham = satir.iloc[3]
                 urun_kodu = f"{tip} {kesit}".strip()
                 aciklama = f"{urun_kodu} ({teknik})" if teknik else urun_kodu
             else:
-                aciklama = "" if pd.isna(satir[1]) else str(satir[1]).strip()
-                fiyat_ham = satir[2]
+                aciklama = _metin_temizle(satir.iloc[1])
+                fiyat_ham = satir.iloc[2]
                 urun_kodu = tip
 
-            fiyat = _fiyat_guvenli_oku(fiyat_ham, metreye_cevir=False)
+            doviz = zorunlu_doviz or _doviz_algila(str(fiyat_ham), "TL")
+            okunan_fiyat = _fiyat_oku(fiyat_ham)
+            if okunan_fiyat is None:
+                fiyat = Decimal("0.00")
+            else:
+                fiyat = max(Decimal("0.00"), okunan_fiyat)
+                if KM_FIYATINI_METREYE_CEVIR and doviz == "TL" and fiyat >= Decimal("5000"):
+                    fiyat = (fiyat / Decimal("1000")).quantize(Decimal("0.01"))
 
             anahtar = urun_kodu.upper()
             sayac = 2
@@ -222,84 +248,111 @@ def df_katalog_ayristir(df: pd.DataFrame, marka: str) -> dict[str, KatalogUrunu]
                 urun_kodu=urun_kodu,
                 aciklama=aciklama,
                 fiyat=fiyat,
+                para_birimi=doviz,
             )
         return urunler
 
-    # 3. Standart başlıklı Excel / CSV formatı
-    temiz_df.columns = [str(sutun).strip() for sutun in temiz_df.columns]
-    sutunlar = list(temiz_df.columns)
+    df.columns = [str(sutun).strip() for sutun in df.columns]
+    sutunlar = list(df.columns)
     kod_col = _sutun_bul(sutunlar, ["ürün kodu", "urun kodu", "malzeme", "kod"], 0)
-    aciklama_col = _sutun_bul(
-        sutunlar, ["açıklama", "aciklama", "tanım", "tanim", "ürün adı"], 1
+    aciklama_col = _sutun_bul(sutunlar, ["açıklama", "aciklama", "ürün tanımı", "urun tanimi", "tanım", "tanim", "ürün adı"], 1)
+    fiyat_col = _sutun_bul(sutunlar, ["liste fiyatı", "fiyat", "₺", "tl", "€", "eur", "$", "usd"], 2)
+    ip_col = _opsiyonel_sutun_bul(sutunlar, ["ip değeri", "ip degeri", "ip"])
+    baglanti_col = _opsiyonel_sutun_bul(sutunlar, ["bağlantı şekli", "baglanti sekli", "bağlantı", "baglanti"])
+    doviz_col = next(
+        (
+            s
+            for s in sutunlar
+            if "para birimi" in s.lower() or "döviz" in s.lower() or "doviz" in s.lower() or "kur" in s.lower()
+        ),
+        None,
     )
-    fiyat_col = _sutun_bul(sutunlar, ["₺", "tl", "liste fiyatı", "fiyat"], 2)
-    metreye_cevir = "km" in fiyat_col.lower()
+
+    varsayilan_doviz = zorunlu_doviz or _doviz_algila(fiyat_col, "TL")
 
     urunler = {}
-    for _, satir in temiz_df.iterrows():
+    for _, satir in df.iterrows():
         kod = _kod_metni(satir.get(kod_col))
         if not kod:
             continue
 
-        aciklama_degeri = satir.get(aciklama_col)
-        aciklama = "" if pd.isna(aciklama_degeri) else str(aciklama_degeri).strip()
-        fiyat = _fiyat_guvenli_oku(satir.get(fiyat_col, 0), metreye_cevir=metreye_cevir)
+        aciklama = _metin_temizle(satir.get(aciklama_col))
+        ek_parcalar: list[str] = []
+        for ek_col in (ip_col, baglanti_col):
+            if ek_col:
+                ek_deger = _metin_temizle(satir.get(ek_col))
+                if ek_deger and ek_deger.lower() not in aciklama.lower():
+                    ek_parcalar.append(ek_deger)
+        if ek_parcalar:
+            aciklama = _metin_temizle(f"{aciklama} {' '.join(ek_parcalar)}".strip())
+
+        ham_fiyat = satir.get(fiyat_col, 0)
+
+        if doviz_col and not pd.isna(satir.get(doviz_col)) and str(satir.get(doviz_col)).strip():
+            doviz = _doviz_algila(str(satir.get(doviz_col)), varsayilan_doviz)
+        else:
+            doviz = _doviz_algila(str(ham_fiyat), varsayilan_doviz)
+
+        okunan_fiyat = _fiyat_oku(ham_fiyat)
+        if okunan_fiyat is None:
+            fiyat = Decimal("0.00")
+        else:
+            fiyat = max(Decimal("0.00"), okunan_fiyat)
+            if "km" in fiyat_col.lower() and KM_FIYATINI_METREYE_CEVIR:
+                fiyat = (fiyat / Decimal("1000")).quantize(Decimal("0.01"))
 
         urunler[kod.upper()] = KatalogUrunu(
             marka=marka,
             urun_kodu=kod,
             aciklama=aciklama,
             fiyat=fiyat,
+            para_birimi=doviz,
         )
     return urunler
-
-
-def _excel_ac(dosya_yolu: str | Path) -> tuple[pd.ExcelFile, str | Path | io.BytesIO]:
-    try:
-        return pd.ExcelFile(dosya_yolu), dosya_yolu
-    except Exception:
-        onarilmis = _xlsx_xml_onar(dosya_yolu)
-        return pd.ExcelFile(onarilmis), onarilmis
 
 
 def excel_katalog_yukle(
     dosya_yolu: str | Path,
     marka: str,
     sayfa_adi: str | None = None,
+    zorunlu_doviz: str | None = None,
 ) -> tuple[dict[str, KatalogUrunu], str]:
-    xls, kaynak = _excel_ac(dosya_yolu)
-    with xls:
-        hedef_sayfa = sayfa_adi if sayfa_adi in xls.sheet_names else None
-        if hedef_sayfa is None:
-            adaylar: list[tuple[int, str]] = []
-            for sayfa in xls.sheet_names:
-                try:
-                    if isinstance(kaynak, io.BytesIO):
-                        kaynak.seek(0)
-                    deneme = pd.read_excel(kaynak, sheet_name=sayfa, nrows=5, dtype=object)
-                    adlar = [str(sutun).lower() for sutun in deneme.columns]
-                    puan = sum(
-                        1
-                        for ad in adlar
-                        if any(k in ad for k in ("kod", "açıkl", "acik", "fiyat"))
-                    )
-                    adaylar.append((puan, sayfa))
-                except Exception:
-                    continue
-            hedef_sayfa = (
-                max(adaylar, key=lambda oge: oge[0])[1] if adaylar else xls.sheet_names[0]
-            )
+    kaynak: str | Path | io.BytesIO = dosya_yolu
+    try:
+        xls = pd.ExcelFile(kaynak)
+    except Exception:
+        kaynak = _xlsx_xml_onar(dosya_yolu)
+        xls = pd.ExcelFile(kaynak)
 
-        if isinstance(kaynak, io.BytesIO):
-            kaynak.seek(0)
-        df = pd.read_excel(kaynak, sheet_name=hedef_sayfa, dtype=object)
+    hedef_sayfa = sayfa_adi if sayfa_adi in xls.sheet_names else None
+    if hedef_sayfa is None:
+        adaylar: list[tuple[int, str]] = []
+        for sayfa in xls.sheet_names:
+            try:
+                if isinstance(kaynak, io.BytesIO):
+                    kaynak.seek(0)
+                deneme = pd.read_excel(kaynak, sheet_name=sayfa, nrows=5, dtype=object)
+                adlar = [str(sutun).lower() for sutun in deneme.columns]
+                puan = sum(
+                    1
+                    for ad in adlar
+                    if "kod" in ad or "açıkl" in ad or "acik" in ad or "fiyat" in ad
+                )
+                adaylar.append((puan, sayfa))
+            except Exception:
+                continue
+        hedef_sayfa = max(adaylar, key=lambda oge: oge[0])[1] if adaylar else xls.sheet_names[0]
 
-    return df_katalog_ayristir(df, marka), hedef_sayfa
+    if isinstance(kaynak, io.BytesIO):
+        kaynak.seek(0)
+    df = pd.read_excel(kaynak, sheet_name=hedef_sayfa, dtype=object)
+    return df_katalog_ayristir(df, marka, zorunlu_doviz), hedef_sayfa
 
 
 def csv_katalog_yukle(
     dosya_yolu: str | Path,
     marka: str,
+    zorunlu_doviz: str | None = None,
 ) -> tuple[dict[str, KatalogUrunu], str]:
     son_hata: Exception | None = None
     for encoding in ("utf-8-sig", "cp1254", "latin1"):
@@ -311,7 +364,7 @@ def csv_katalog_yukle(
                 engine="python",
                 dtype=object,
             )
-            return df_katalog_ayristir(df, marka), "CSV"
+            return df_katalog_ayristir(df, marka, zorunlu_doviz), "CSV"
         except Exception as hata:
             son_hata = hata
     raise ValueError(f"CSV dosyası okunamadı: {son_hata}")
@@ -321,11 +374,14 @@ def katalog_yukle(
     dosya_yolu: str | Path,
     marka: str,
     sayfa_adi: str | None = None,
+    zorunlu_doviz: str | None = None,
 ) -> tuple[dict[str, KatalogUrunu], str]:
     yol = Path(dosya_yolu)
     uzanti = yol.suffix.lower()
     if uzanti == ".csv":
-        return csv_katalog_yukle(yol, marka)
+        return csv_katalog_yukle(yol, marka, zorunlu_doviz)
     if uzanti in {".xlsx", ".xls"}:
-        return excel_katalog_yukle(yol, marka, sayfa_adi)
+        return excel_katalog_yukle(yol, marka, sayfa_adi, zorunlu_doviz)
     raise ValueError(f"Desteklenmeyen dosya formatı: '{uzanti}'")
+    
+
