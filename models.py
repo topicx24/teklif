@@ -10,6 +10,7 @@ class KatalogUrunu:
     urun_kodu: str
     aciklama: str
     fiyat: Decimal
+    para_birimi: str = "TL"
 
 
 @dataclass
