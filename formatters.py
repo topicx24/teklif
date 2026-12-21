@@ -13,7 +13,8 @@ def sayi_oku(deger: object) -> Decimal:
         raise ValueError("Boş değer")
 
     temiz = str(deger).strip()
-    temiz = temiz.replace("\u00a0", " ").replace("₺", "").replace("TL", "").replace("tl", "")
+    for sembol in ("\u00a0", "₺", "TL", "tl", "€", "EUR", "eur", "$", "USD", "usd"):
+        temiz = temiz.replace(sembol, "")
     temiz = temiz.replace(" ", "").replace("_", "")
     if not temiz:
         raise ValueError("Boş değer")
@@ -36,12 +37,18 @@ def sayi_oku(deger: object) -> Decimal:
         raise ValueError("Geçerli bir sayı değil") from hata
 
 
-def tl_format(tutar: Decimal | float | int) -> str:
+def para_format(tutar: Decimal | float | int, birim: str = "TL") -> str:
     if not isinstance(tutar, Decimal):
         tutar = Decimal(str(tutar))
     tutar = tutar.quantize(PARA_BIRIMI)
     metin = f"{tutar:,.2f}"
-    return metin.replace(",", "X").replace(".", ",").replace("X", ".") + " TL"
+    bicimli = metin.replace(",", "X").replace(".", ",").replace("X", ".")
+    etiket = birim.strip().upper() if birim else "TL"
+    return f"{bicimli} {etiket}"
+
+
+def tl_format(tutar: Decimal | float | int) -> str:
+    return para_format(tutar, "TL")
 
 
 def ondalik_goster(deger: Decimal | float | int, sifirlari_gizle: bool = False) -> str:
