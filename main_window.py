@@ -424,7 +424,7 @@ class TeklifUygulamasi:
 
         pencere = tk.Toplevel(self.root)
         pencere.title("Kalem Düzenle")
-        pencere.geometry("460x295")
+        pencere.geometry("460x330")
         pencere.resizable(False, False)
         pencere.transient(self.root)
         pencere.grab_set()
@@ -432,11 +432,23 @@ class TeklifUygulamasi:
         cerceve = ttk.Frame(pencere, padding=14)
         cerceve.pack(fill="both", expand=True)
 
-        ttk.Label(cerceve, text="Açıklama:").grid(row=0, column=0, sticky="w", pady=(0, 8))
-        ad_var = tk.StringVar(value=kalem["ad"])
-        ttk.Entry(cerceve, textvariable=ad_var, width=38).grid(row=0, column=1, sticky="ew", pady=(0, 8))
+        ttk.Label(cerceve, text="Marka:").grid(row=0, column=0, sticky="w", pady=(0, 8))
+        marka_var = tk.StringVar(value=kalem.get("marka", ""))
+        marka_degerleri = sorted(set(self.marka_listesi) | {kalem.get("marka", "")})
+        if "" in marka_degerleri:
+            marka_degerleri.remove("")
+        ttk.Combobox(
+            cerceve,
+            textvariable=marka_var,
+            values=marka_degerleri,
+            width=22,
+        ).grid(row=0, column=1, sticky="w", pady=(0, 8))
 
-        ttk.Label(cerceve, text="Birim:").grid(row=1, column=0, sticky="w", pady=(0, 8))
+        ttk.Label(cerceve, text="Açıklama:").grid(row=1, column=0, sticky="w", pady=(0, 8))
+        ad_var = tk.StringVar(value=kalem["ad"])
+        ttk.Entry(cerceve, textvariable=ad_var, width=38).grid(row=1, column=1, sticky="ew", pady=(0, 8))
+
+        ttk.Label(cerceve, text="Birim:").grid(row=2, column=0, sticky="w", pady=(0, 8))
         birim_var = tk.StringVar(value=kalem["birim"])
         ttk.Combobox(
             cerceve,
@@ -444,17 +456,17 @@ class TeklifUygulamasi:
             values=["Adet", "Metre", "Saat", "Gün", "Ay", "Proje", "Paket"],
             width=14,
             state="readonly",
-        ).grid(row=1, column=1, sticky="w", pady=(0, 8))
+        ).grid(row=2, column=1, sticky="w", pady=(0, 8))
 
-        ttk.Label(cerceve, text="Miktar:").grid(row=2, column=0, sticky="w", pady=(0, 8))
+        ttk.Label(cerceve, text="Miktar:").grid(row=3, column=0, sticky="w", pady=(0, 8))
         miktar_var = tk.StringVar(value=ondalik_goster(kalem["miktar"], sifirlari_gizle=True))
-        ttk.Entry(cerceve, textvariable=miktar_var, width=16).grid(row=2, column=1, sticky="w", pady=(0, 8))
+        ttk.Entry(cerceve, textvariable=miktar_var, width=16).grid(row=3, column=1, sticky="w", pady=(0, 8))
 
-        ttk.Label(cerceve, text="Birim Fiyat:").grid(row=3, column=0, sticky="w", pady=(0, 8))
+        ttk.Label(cerceve, text="Birim Fiyat:").grid(row=4, column=0, sticky="w", pady=(0, 8))
         fiyat_var = tk.StringVar(value=ondalik_goster(kalem["birim_fiyat"]))
-        ttk.Entry(cerceve, textvariable=fiyat_var, width=16).grid(row=3, column=1, sticky="w", pady=(0, 8))
+        ttk.Entry(cerceve, textvariable=fiyat_var, width=16).grid(row=4, column=1, sticky="w", pady=(0, 8))
 
-        ttk.Label(cerceve, text="Para Birimi:").grid(row=4, column=0, sticky="w", pady=(0, 8))
+        ttk.Label(cerceve, text="Para Birimi:").grid(row=5, column=0, sticky="w", pady=(0, 8))
         doviz_var = tk.StringVar(value=kalem.get("para_birimi", "TL"))
         ttk.Combobox(
             cerceve,
@@ -462,13 +474,17 @@ class TeklifUygulamasi:
             values=["TL", "EUR", "USD"],
             width=10,
             state="readonly",
-        ).grid(row=4, column=1, sticky="w", pady=(0, 8))
+        ).grid(row=5, column=1, sticky="w", pady=(0, 8))
 
-        ttk.Label(cerceve, text="İskonto (%):").grid(row=5, column=0, sticky="w", pady=(0, 12))
+        ttk.Label(cerceve, text="İskonto (%):").grid(row=6, column=0, sticky="w", pady=(0, 12))
         iskonto_var = tk.StringVar(value=ondalik_goster(kalem["iskonto_orani"], sifirlari_gizle=True))
-        ttk.Entry(cerceve, textvariable=iskonto_var, width=16).grid(row=5, column=1, sticky="w", pady=(0, 12))
+        ttk.Entry(cerceve, textvariable=iskonto_var, width=16).grid(row=6, column=1, sticky="w", pady=(0, 12))
 
         def kaydet(_event=None) -> None:
+            yeni_marka = marka_var.get().strip().upper()
+            if not yeni_marka:
+                messagebox.showwarning("Eksik Bilgi", "Marka boş bırakılamaz.", parent=pencere)
+                return
             yeni_ad = ad_var.get().strip()
             if not yeni_ad:
                 messagebox.showwarning("Eksik Bilgi", "Açıklama boş bırakılamaz.", parent=pencere)
@@ -488,6 +504,7 @@ class TeklifUygulamasi:
                 return
 
             kalem.update(
+                marka=yeni_marka,
                 ad=yeni_ad,
                 birim=birim_var.get(),
                 miktar=yeni_miktar,
@@ -495,13 +512,17 @@ class TeklifUygulamasi:
                 para_birimi=doviz_var.get(),
                 iskonto_orani=yeni_iskonto,
             )
+            if yeni_marka not in self.marka_listesi:
+                self.marka_listesi.append(yeni_marka)
+                self.marka_listesi.sort()
+                self.marka_secim_combo["values"] = self.marka_listesi
             self._kalem_tutarlarini_hesapla(kalem)
             self._tablo_satirini_yenile(item_id, kalem)
             self.toplamlari_guncelle()
             pencere.destroy()
 
         butonlar = ttk.Frame(cerceve)
-        butonlar.grid(row=6, column=0, columnspan=2, sticky="e")
+        butonlar.grid(row=7, column=0, columnspan=2, sticky="e")
         ttk.Button(butonlar, text="İptal", command=pencere.destroy).pack(side="right", padx=(8, 0))
         ttk.Button(butonlar, text="Kaydet", command=kaydet).pack(side="right")
         pencere.bind("<Return>", kaydet)
