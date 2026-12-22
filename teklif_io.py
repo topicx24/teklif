@@ -4,6 +4,7 @@ from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 import html
 import json
+import math
 import os
 from pathlib import Path
 import tempfile
@@ -70,7 +71,7 @@ def _sunus_metni_yaz(app, metin: str) -> None:
 
 
 def _iskonto_gosterilsin_mi(app) -> bool:
-    """Excel, PDF ve yazdırma çıktılarında İskonto (%) sütununu gizler."""
+    """Excel, PDF ve yazdırma çıktılarında İskonto (%) sütununu tamamen kapalı tutar."""
     return False
 
 
@@ -80,6 +81,12 @@ def _net_birim_fiyat(kalem: dict) -> Decimal:
     iskonto_orani = Decimal(str(kalem.get("iskonto_orani", "0")))
     carpan = Decimal("1") - (iskonto_orani / Decimal("100"))
     return (birim_fiyat * carpan).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _logo_yolu_al(app) -> Path:
+    firma = getattr(app, "firma_bilgileri", {}) or {}
+    raw = firma.get("logo_yolu") or ""
+    return Path(str(raw)) if raw else Path("")
 
 
 def ekle_teklif_araclari(app) -> None:
@@ -109,7 +116,7 @@ def _teklif_verisi(app) -> dict:
         "teslim_sarti": app.teslim_sarti_var.get().strip(),
         "sunus_metni": _sunus_metni_al(app),
         "kdv_orani": app.kdv_var.get().strip(),
-        "iskonto_gizle": bool(getattr(app, "iskonto_gizle_var", None).get()) if getattr(app, "iskonto_gizle_var", None) is not None else False,
+        "iskonto_gizle": True,
         "kalemler": [
             {
                 "marka": kalem["marka"],
@@ -177,8 +184,8 @@ def teklif_ac(app) -> None:
         app.teslim_sarti_var.set(str(veri.get("teslim_sarti", "")))
         _sunus_metni_yaz(app, str(veri.get("sunus_metni", "")))
         app.kdv_var.set(str(veri.get("kdv_orani", "20")))
-        if hasattr(app, "iskonto_gizle_var") and "iskonto_gizle" in veri:
-            app.iskonto_gizle_var.set(bool(veri.get("iskonto_gizle", False)))
+        if hasattr(app, "iskonto_gizle_var"):
+            app.iskonto_gizle_var.set(True)
 
         for satir in veri.get("kalemler", []):
             kalem = {
@@ -241,7 +248,6 @@ def teklif_pdf_kaydet(app) -> None:
         return
 
     try:
-        iskonto_var = _iskonto_gosterilsin_mi(app)
         teklif_tarihi = _teklif_tarihi_al(app)
         font_normal, font_kalin = _turkce_font_kaydet()
         doc = SimpleDocTemplate(
@@ -262,8 +268,8 @@ def teklif_pdf_kaydet(app) -> None:
         stil_tablo_baslik = ParagraphStyle("TrTabloBaslik", parent=stiller["Normal"], fontName=font_kalin, fontSize=8, textColor=colors.white, alignment=1)
 
         elemanlar = []
-        firma = getattr(app, "firma_bilgileri", {})
-        logo_yolu = Path(firma.get("logo_yolu", ""))
+        firma = getattr(app, "firma_bilgileri", {}) or {}
+        logo_yolu = _logo_yolu_al(app)
 
         logo_hucre = ""
         if logo_yolu.is_file():
@@ -314,36 +320,22 @@ def teklif_pdf_kaydet(app) -> None:
 
         elemanlar.append(Spacer(1, 5 * mm))
 
-        if iskonto_var:
-            basliklar = [
-                Paragraph("Sıra", stil_tablo_baslik),
-                Paragraph("Marka", stil_tablo_baslik),
-                Paragraph("Ürün Kodu", stil_tablo_baslik),
-                Paragraph("Açıklama", stil_tablo_baslik),
-                Paragraph("Birim", stil_tablo_baslik),
-                Paragraph("Miktar", stil_tablo_baslik),
-                Paragraph("Birim Fiyat", stil_tablo_baslik),
-                Paragraph("İsk.", stil_tablo_baslik),
-                Paragraph("Net Tutar", stil_tablo_baslik),
-            ]
-            kolon_genislikleri = [9 * mm, 18 * mm, 25 * mm, 56 * mm, 12 * mm, 13 * mm, 21 * mm, 10 * mm, 22 * mm]
-        else:
-            basliklar = [
-                Paragraph("Sıra", stil_tablo_baslik),
-                Paragraph("Marka", stil_tablo_baslik),
-                Paragraph("Ürün Kodu", stil_tablo_baslik),
-                Paragraph("Açıklama", stil_tablo_baslik),
-                Paragraph("Birim", stil_tablo_baslik),
-                Paragraph("Miktar", stil_tablo_baslik),
-                Paragraph("Birim Fiyat", stil_tablo_baslik),
-                Paragraph("Tutar", stil_tablo_baslik),
-            ]
-            kolon_genislikleri = [9 * mm, 18 * mm, 26 * mm, 64 * mm, 12 * mm, 13 * mm, 22 * mm, 22 * mm]
+        basliklar = [
+            Paragraph("Sıra", stil_tablo_baslik),
+            Paragraph("Marka", stil_tablo_baslik),
+            Paragraph("Ürün Kodu", stil_tablo_baslik),
+            Paragraph("Açıklama", stil_tablo_baslik),
+            Paragraph("Birim", stil_tablo_baslik),
+            Paragraph("Miktar", stil_tablo_baslik),
+            Paragraph("Birim Fiyat", stil_tablo_baslik),
+            Paragraph("Tutar", stil_tablo_baslik),
+        ]
+        kolon_genislikleri = [9 * mm, 18 * mm, 26 * mm, 64 * mm, 12 * mm, 13 * mm, 22 * mm, 22 * mm]
 
         tablo_verisi = [basliklar]
         for idx, k in enumerate(app.kalemler, start=1):
             dvz = k.get("para_birimi", "TL")
-            birim_fiyat_gosterim = k["birim_fiyat"] if iskonto_var else _net_birim_fiyat(k)
+            birim_fiyat_gosterim = _net_birim_fiyat(k)
             satir = [
                 str(idx),
                 Paragraph(html.escape(str(k["marka"])), stil_normal),
@@ -352,10 +344,8 @@ def teklif_pdf_kaydet(app) -> None:
                 str(k["birim"]),
                 ondalik_goster(k["miktar"], sifirlari_gizle=True),
                 para_format(birim_fiyat_gosterim, dvz),
+                para_format(k["net_tutar"], dvz),
             ]
-            if iskonto_var:
-                satir.append(f"%{ondalik_goster(k['iskonto_orani'], sifirlari_gizle=True)}")
-            satir.append(para_format(k["net_tutar"], dvz))
             tablo_verisi.append(satir)
 
         kalem_tablo = Table(tablo_verisi, colWidths=kolon_genislikleri, repeatRows=1)
@@ -384,20 +374,11 @@ def teklif_pdf_kaydet(app) -> None:
                 continue
             v = ozetler[dvz]
             kdv_yuzde = ondalik_goster(v["kdv_orani"], sifirlari_gizle=True)
-            if iskonto_var:
-                ozet_satirlari = [
-                    [f"[{dvz}] Brüt Toplam:", para_format(v["brut"], dvz)],
-                    [f"[{dvz}] Toplam İskonto:", f"-{para_format(v['iskonto'], dvz)}"],
-                    [f"[{dvz}] Net Ara Toplam:", para_format(v["ara"], dvz)],
-                    [f"[{dvz}] KDV (%{kdv_yuzde}):", f"+{para_format(v['kdv_tutari'], dvz)}"],
-                    [f"[{dvz}] GENEL TOPLAM:", para_format(v["genel"], dvz)],
-                ]
-            else:
-                ozet_satirlari = [
-                    [f"[{dvz}] Ara Toplam:", para_format(v["ara"], dvz)],
-                    [f"[{dvz}] KDV (%{kdv_yuzde}):", f"+{para_format(v['kdv_tutari'], dvz)}"],
-                    [f"[{dvz}] GENEL TOPLAM:", para_format(v["genel"], dvz)],
-                ]
+            ozet_satirlari = [
+                [f"[{dvz}] Ara Toplam:", para_format(v["ara"], dvz)],
+                [f"[{dvz}] KDV (%{kdv_yuzde}):", f"+{para_format(v['kdv_tutari'], dvz)}"],
+                [f"[{dvz}] GENEL TOPLAM:", para_format(v["genel"], dvz)],
+            ]
             ozet_tablo = Table(ozet_satirlari, colWidths=[45 * mm, 32 * mm], hAlign="RIGHT")
             ozet_tablo.setStyle(TableStyle([
                 ("FONTNAME", (0, 0), (-1, -2), font_normal),
@@ -449,7 +430,6 @@ def teklif_excel_aktar(app) -> None:
         return
 
     try:
-        iskonto_var = _iskonto_gosterilsin_mi(app)
         teklif_tarihi = _teklif_tarihi_al(app)
         wb = openpyxl.Workbook()
         ws = wb.active
@@ -463,15 +443,23 @@ def teklif_excel_aktar(app) -> None:
         kalin = Font(bold=True)
         tablo_baslik_font = Font(bold=True, color="FFFFFF")
         dolgu = PatternFill(start_color="2F5597", end_color="2F5597", fill_type="solid")
+        ozet_dolgu = PatternFill(start_color="EEF2F8", end_color="EEF2F8", fill_type="solid")
+        satir_dolgu = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
         kenarlik = Border(
             left=Side(style="thin", color="BFBFBF"),
             right=Side(style="thin", color="BFBFBF"),
             top=Side(style="thin", color="BFBFBF"),
             bottom=Side(style="thin", color="BFBFBF"),
         )
+        genel_kenarlik = Border(
+            left=Side(style="thin", color="2F5597"),
+            right=Side(style="thin", color="2F5597"),
+            top=Side(style="medium", color="2F5597"),
+            bottom=Side(style="thin", color="2F5597"),
+        )
 
-        firma = getattr(app, "firma_bilgileri", {})
-        logo_yolu = Path(firma.get("logo_yolu", ""))
+        firma = getattr(app, "firma_bilgileri", {}) or {}
+        logo_yolu = _logo_yolu_al(app)
         if logo_yolu.is_file():
             try:
                 img = ExcelImage(str(logo_yolu))
@@ -481,13 +469,20 @@ def teklif_excel_aktar(app) -> None:
             except Exception:
                 pass
 
-        ws["D1"] = firma.get("unvan", "")
-        ws["D1"].font = Font(bold=True, size=13, color="1F4E78")
-        ws["D2"] = firma.get("adres", "")
-        ws["D3"] = firma.get("iletisim", "")
+        for r_idx, key in ((1, "unvan"), (2, "adres"), (3, "iletisim")):
+            ws.merge_cells(f"D{r_idx}:H{r_idx}")
+            cell = ws[f"D{r_idx}"]
+            cell.value = firma.get(key, "")
+            cell.alignment = Alignment(horizontal="right", vertical="center")
+            if key == "unvan":
+                cell.font = Font(bold=True, size=13, color="1F4E78")
+            else:
+                cell.font = Font(size=9.5, color="444444")
 
+        ws.merge_cells("A5:H5")
         ws["A5"] = "FİYAT TEKLİFİ"
-        ws["A5"].font = Font(bold=True, size=14)
+        ws["A5"].font = Font(bold=True, size=14, color="2F5597")
+        ws["A5"].alignment = Alignment(horizontal="left", vertical="center")
 
         ws["A6"] = "Teklif No:"
         ws["A6"].font = kalin
@@ -499,39 +494,39 @@ def teklif_excel_aktar(app) -> None:
         ws["A8"].font = kalin
         ws["B8"] = app.teslim_sarti_var.get().strip()
 
-        sag_etiket_col = "H" if iskonto_var else "G"
-        sag_deger_col = "I" if iskonto_var else "H"
-        ws[f"{sag_etiket_col}6"] = "Teklif Tarihi:"
-        ws[f"{sag_etiket_col}6"].font = kalin
-        ws[f"{sag_etiket_col}6"].alignment = Alignment(horizontal="right")
-        ws[f"{sag_deger_col}6"] = teklif_tarihi
-        ws[f"{sag_deger_col}6"].alignment = Alignment(horizontal="right")
+        for r_idx in (6, 7, 8):
+            ws.merge_cells(f"B{r_idx}:F{r_idx}")
+            ws[f"A{r_idx}"].alignment = Alignment(horizontal="left", vertical="center")
+            ws[f"B{r_idx}"].alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
 
-        ws[f"{sag_etiket_col}7"] = "Geçerlilik Süresi:"
-        ws[f"{sag_etiket_col}7"].font = kalin
-        ws[f"{sag_etiket_col}7"].alignment = Alignment(horizontal="right")
-        ws[f"{sag_deger_col}7"] = app.gecerlilik_var.get().strip()
-        ws[f"{sag_deger_col}7"].alignment = Alignment(horizontal="right")
+        ws["G6"] = "Teklif Tarihi:"
+        ws["G6"].font = kalin
+        ws["G6"].alignment = Alignment(horizontal="right", vertical="center")
+        ws["H6"] = teklif_tarihi
+        ws["H6"].alignment = Alignment(horizontal="right", vertical="center")
 
-        if iskonto_var:
-            basliklar = ["Sıra", "Marka", "Ürün Kodu", "Açıklama", "Birim", "Miktar", "Birim Fiyat", "İskonto (%)", "Net Tutar"]
-            son_col = 9
-        else:
-            basliklar = ["Sıra", "Marka", "Ürün Kodu", "Açıklama", "Birim", "Miktar", "Birim Fiyat", "Tutar"]
-            son_col = 8
+        ws["G7"] = "Geçerlilik Süresi:"
+        ws["G7"].font = kalin
+        ws["G7"].alignment = Alignment(horizontal="right", vertical="center")
+        ws["H7"] = app.gecerlilik_var.get().strip()
+        ws["H7"].alignment = Alignment(horizontal="right", vertical="center")
+
+        basliklar = ["Sıra", "Marka", "Ürün Kodu", "Açıklama", "Birim", "Miktar", "Birim Fiyat", "Tutar"]
+        son_col = 8
 
         sunus_metni = _sunus_metni_al(app)
         baslangic_satir = 10
         if sunus_metni:
-            son_harf = openpyxl.utils.get_column_letter(son_col)
-            ws.merge_cells(f"A10:{son_harf}10")
+            ws.merge_cells("A10:H10")
             hucre_sunus = ws["A10"]
             hucre_sunus.value = sunus_metni
             hucre_sunus.alignment = Alignment(wrap_text=True, vertical="top")
-            satir_sayisi = sunus_metni.count("\n") + 1
-            ws.row_dimensions[10].height = max(22, satir_sayisi * 16)
+            toplam_genislik_karakter = 110
+            tahmini_satir = sum(max(1, math.ceil(len(s) / toplam_genislik_karakter)) for s in sunus_metni.splitlines())
+            ws.row_dimensions[10].height = max(24, tahmini_satir * 16 + 6)
             baslangic_satir = 12
 
+        ws.row_dimensions[baslangic_satir].height = 24
         for col_idx, metin in enumerate(basliklar, start=1):
             hucre = ws.cell(row=baslangic_satir, column=col_idx, value=metin)
             hucre.font = tablo_baslik_font
@@ -539,58 +534,106 @@ def teklif_excel_aktar(app) -> None:
             hucre.alignment = Alignment(horizontal="center", vertical="center")
             hucre.border = kenarlik
 
+        ilk_kalem_satir = baslangic_satir + 1
+        satir_dovizleri: list[str] = []
         for idx, k in enumerate(app.kalemler, start=1):
             r = baslangic_satir + idx
             dvz = k.get("para_birimi", "TL")
+            satir_dovizleri.append(dvz)
             bicim = _excel_para_bicimi(dvz)
-            ws.cell(row=r, column=1, value=idx).alignment = Alignment(horizontal="center")
-            ws.cell(row=r, column=2, value=k["marka"]).alignment = Alignment(horizontal="center")
-            ws.cell(row=r, column=3, value=k["kod"] or "-")
-            ws.cell(row=r, column=4, value=k["ad"])
-            ws.cell(row=r, column=5, value=k["birim"]).alignment = Alignment(horizontal="center")
-            ws.cell(row=r, column=6, value=float(k["miktar"])).number_format = "#,##0.##"
+            net_bf = _net_birim_fiyat(k)
 
-            if iskonto_var:
-                c_fiyat = ws.cell(row=r, column=7, value=float(k["birim_fiyat"]))
-                c_fiyat.number_format = bicim
-                c_isk = ws.cell(row=r, column=8, value=float(k["iskonto_orani"]) / 100.0)
-                c_isk.number_format = "0.0%"
-                c_net = ws.cell(row=r, column=9, value=f"=ROUND(F{r}*G{r}*(1-H{r}), 2)")
-                c_net.number_format = bicim
-            else:
-                net_bf = _net_birim_fiyat(k)
-                c_fiyat = ws.cell(row=r, column=7, value=float(net_bf))
-                c_fiyat.number_format = bicim
-                c_net = ws.cell(row=r, column=8, value=f"=ROUND(F{r}*G{r}, 2)")
-                c_net.number_format = bicim
+            c1 = ws.cell(row=r, column=1, value=idx)
+            c1.alignment = Alignment(horizontal="center", vertical="center")
+
+            c2 = ws.cell(row=r, column=2, value=k["marka"])
+            c2.alignment = Alignment(horizontal="center", vertical="center")
+
+            c3 = ws.cell(row=r, column=3, value=k["kod"] or "-")
+            c3.alignment = Alignment(horizontal="left", vertical="center")
+
+            c4 = ws.cell(row=r, column=4, value=k["ad"])
+            c4.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+
+            c5 = ws.cell(row=r, column=5, value=k["birim"])
+            c5.alignment = Alignment(horizontal="center", vertical="center")
+
+            c6 = ws.cell(row=r, column=6, value=float(k["miktar"]))
+            c6.alignment = Alignment(horizontal="right", vertical="center")
+            c6.number_format = "#,##0.##"
+
+            c7 = ws.cell(row=r, column=7, value=float(net_bf))
+            c7.alignment = Alignment(horizontal="right", vertical="center")
+            c7.number_format = bicim
+
+            c8 = ws.cell(row=r, column=8, value=f"=ROUND(F{r}*G{r}, 2)")
+            c8.alignment = Alignment(horizontal="right", vertical="center")
+            c8.number_format = bicim
 
             for col_i in range(1, son_col + 1):
-                ws.cell(row=r, column=col_i).border = kenarlik
+                cell = ws.cell(row=r, column=col_i)
+                cell.border = kenarlik
+                if idx % 2 == 0:
+                    cell.fill = satir_dolgu
 
+        son_kalem_satir = baslangic_satir + len(app.kalemler)
         ozetler = app.doviz_bazli_ozet()
-        ozet_satir = baslangic_satir + len(app.kalemler) + 2
-        for dvz in ("TL", "EUR", "USD"):
-            if dvz not in ozetler:
-                continue
+        aktif_dovizler = [d for d in ("TL", "EUR", "USD") if d in ozetler]
+        tek_doviz = len(aktif_dovizler) == 1
+
+        ozet_satir = son_kalem_satir + 2
+        for dvz in aktif_dovizler:
             v = ozetler[dvz]
             bicim = _excel_para_bicimi(dvz)
+            kdv_oran = Decimal(str(v["kdv_orani"])) / Decimal("100")
             kdv_yuzde = ondalik_goster(v["kdv_orani"], sifirlari_gizle=True)
-            ws.cell(row=ozet_satir, column=son_col - 1, value=f"[{dvz}] Ara Toplam:").font = kalin
-            c_ara = ws.cell(row=ozet_satir, column=son_col, value=float(v["ara"]))
+
+            ara_row = ozet_satir
+            kdv_row = ozet_satir + 1
+            genel_row = ozet_satir + 2
+
+            lbl_ara = ws.cell(row=ara_row, column=7, value=f"[{dvz}] Ara Toplam:")
+            lbl_ara.font = kalin
+            lbl_ara.alignment = Alignment(horizontal="right", vertical="center")
+            lbl_ara.border = kenarlik
+
+            c_ara = ws.cell(row=ara_row, column=8)
+            if tek_doviz:
+                c_ara.value = f"=ROUND(SUM(H{ilk_kalem_satir}:H{son_kalem_satir}), 2)"
+            else:
+                maske = "{" + ",".join("1" if d == dvz else "0" for d in satir_dovizleri) + "}"
+                c_ara.value = f"=ROUND(SUMPRODUCT(H{ilk_kalem_satir}:H{son_kalem_satir},{maske}), 2)"
             c_ara.font = kalin
+            c_ara.alignment = Alignment(horizontal="right", vertical="center")
             c_ara.number_format = bicim
+            c_ara.border = kenarlik
 
-            ws.cell(row=ozet_satir + 1, column=son_col - 1, value=f"[{dvz}] KDV (%{kdv_yuzde}):").font = kalin
-            c_kdv = ws.cell(row=ozet_satir + 1, column=son_col, value=float(v["kdv_tutari"]))
+            lbl_kdv = ws.cell(row=kdv_row, column=7, value=f"[{dvz}] KDV (%{kdv_yuzde}):")
+            lbl_kdv.font = kalin
+            lbl_kdv.alignment = Alignment(horizontal="right", vertical="center")
+            lbl_kdv.border = kenarlik
+
+            c_kdv = ws.cell(row=kdv_row, column=8, value=f"=ROUND(H{ara_row}*{kdv_oran}, 2)")
+            c_kdv.alignment = Alignment(horizontal="right", vertical="center")
             c_kdv.number_format = bicim
+            c_kdv.border = kenarlik
 
-            ws.cell(row=ozet_satir + 2, column=son_col - 1, value=f"[{dvz}] GENEL TOPLAM:").font = Font(bold=True, size=11)
-            c_genel = ws.cell(row=ozet_satir + 2, column=son_col, value=float(v["genel"]))
-            c_genel.font = Font(bold=True, size=11)
+            lbl_genel = ws.cell(row=genel_row, column=7, value=f"[{dvz}] GENEL TOPLAM:")
+            lbl_genel.font = Font(bold=True, size=11, color="1F4E78")
+            lbl_genel.fill = ozet_dolgu
+            lbl_genel.alignment = Alignment(horizontal="right", vertical="center")
+            lbl_genel.border = genel_kenarlik
+
+            c_genel = ws.cell(row=genel_row, column=8, value=f"=ROUND(H{ara_row}+H{kdv_row}, 2)")
+            c_genel.font = Font(bold=True, size=11, color="1F4E78")
+            c_genel.fill = ozet_dolgu
+            c_genel.alignment = Alignment(horizontal="right", vertical="center")
             c_genel.number_format = bicim
+            c_genel.border = genel_kenarlik
+
             ozet_satir += 4
 
-        genislikler = {1: 7, 2: 14, 3: 18, 4: 48, 5: 10, 6: 11, 7: 18, 8: 18, 9: 18}
+        genislikler = {1: 7, 2: 14, 3: 18, 4: 48, 5: 10, 6: 11, 7: 20, 8: 20}
         for col_i in range(1, son_col + 1):
             ws.column_dimensions[openpyxl.utils.get_column_letter(col_i)].width = genislikler[col_i]
 
@@ -607,11 +650,10 @@ def teklif_yazdir(app) -> None:
         messagebox.showwarning("Boş Teklif", "Yazdırmadan önce en az bir kalem ekleyin.", parent=app.root)
         return
 
-    iskonto_var = _iskonto_gosterilsin_mi(app)
     teklif_tarihi = _teklif_tarihi_al(app)
     sunus_metni = _sunus_metni_al(app)
-    firma = getattr(app, "firma_bilgileri", {})
-    logo_yolu = Path(firma.get("logo_yolu", ""))
+    firma = getattr(app, "firma_bilgileri", {}) or {}
+    logo_yolu = _logo_yolu_al(app)
     logo_html = ""
     if logo_yolu.is_file():
         logo_html = f'<img src="{html.escape(logo_yolu.resolve().as_uri())}" alt="Logo" style="max-height:56px;max-width:160px;">'
@@ -619,8 +661,7 @@ def teklif_yazdir(app) -> None:
     satirlar = []
     for idx, kalem in enumerate(app.kalemler, start=1):
         dvz = kalem.get("para_birimi", "TL")
-        birim_fiyat_gosterim = kalem["birim_fiyat"] if iskonto_var else _net_birim_fiyat(kalem)
-        isk_td = f'<td class="ortala">%{ondalik_goster(kalem["iskonto_orani"], sifirlari_gizle=True)}</td>' if iskonto_var else ""
+        birim_fiyat_gosterim = _net_birim_fiyat(kalem)
         satirlar.append(
             f"""
             <tr>
@@ -631,7 +672,6 @@ def teklif_yazdir(app) -> None:
               <td class="ortala">{html.escape(str(kalem["birim"]))}</td>
               <td class="sag">{ondalik_goster(kalem["miktar"], sifirlari_gizle=True)}</td>
               <td class="sag">{html.escape(para_format(birim_fiyat_gosterim, dvz))}</td>
-              {isk_td}
               <td class="sag">{html.escape(para_format(kalem["net_tutar"], dvz))}</td>
             </tr>
             """
@@ -644,74 +684,37 @@ def teklif_yazdir(app) -> None:
             continue
         v = ozetler[dvz]
         kdv_yuzde = ondalik_goster(v["kdv_orani"], sifirlari_gizle=True)
-        if iskonto_var:
-            ozet_ic = f"""
-              <tr><td>[{dvz}] Brüt Toplam:</td><td class="sag">{html.escape(para_format(v['brut'], dvz))}</td></tr>
-              <tr><td>[{dvz}] Toplam İskonto:</td><td class="sag">-{html.escape(para_format(v['iskonto'], dvz))}</td></tr>
-              <tr><td>[{dvz}] Net Ara Toplam:</td><td class="sag">{html.escape(para_format(v['ara'], dvz))}</td></tr>
-              <tr><td>[{dvz}] KDV (%{kdv_yuzde}):</td><td class="sag">+{html.escape(para_format(v['kdv_tutari'], dvz))}</td></tr>
-              <tr class="genel"><td>[{dvz}] GENEL TOPLAM:</td><td class="sag">{html.escape(para_format(v['genel'], dvz))}</td></tr>
-            """
-        else:
-            ozet_ic = f"""
-              <tr><td>[{dvz}] Ara Toplam:</td><td class="sag">{html.escape(para_format(v['ara'], dvz))}</td></tr>
-              <tr><td>[{dvz}] KDV (%{kdv_yuzde}):</td><td class="sag">+{html.escape(para_format(v['kdv_tutari'], dvz))}</td></tr>
-              <tr class="genel"><td>[{dvz}] GENEL TOPLAM:</td><td class="sag">{html.escape(para_format(v['genel'], dvz))}</td></tr>
-            """
+        ozet_ic = f"""
+          <tr><td>[{dvz}] Ara Toplam:</td><td class="sag">{html.escape(para_format(v['ara'], dvz))}</td></tr>
+          <tr><td>[{dvz}] KDV (%{kdv_yuzde}):</td><td class="sag">+{html.escape(para_format(v['kdv_tutari'], dvz))}</td></tr>
+          <tr class="genel"><td>[{dvz}] GENEL TOPLAM:</td><td class="sag">{html.escape(para_format(v['genel'], dvz))}</td></tr>
+        """
         ozet_bloklari.append(f'<table class="ozet"><tbody>{ozet_ic}</tbody></table>')
 
-    if iskonto_var:
-        colgroup_html = """
-          <colgroup>
-            <col style="width:6%;">
-            <col style="width:11%;">
-            <col style="width:14%;">
-            <col style="width:28%;">
-            <col style="width:7%;">
-            <col style="width:8%;">
-            <col style="width:12%;">
-            <col style="width:6%;">
-            <col style="width:12%;">
-          </colgroup>
-        """
-        thead_html = """
-          <tr>
-            <th>Sıra</th>
-            <th>Marka</th>
-            <th>Ürün Kodu</th>
-            <th>Açıklama</th>
-            <th>Birim</th>
-            <th>Miktar</th>
-            <th>Birim Fiyat</th>
-            <th>İsk.</th>
-            <th>Net Tutar</th>
-          </tr>
-        """
-    else:
-        colgroup_html = """
-          <colgroup>
-            <col style="width:6%;">
-            <col style="width:11%;">
-            <col style="width:15%;">
-            <col style="width:32%;">
-            <col style="width:7%;">
-            <col style="width:8%;">
-            <col style="width:12.5%;">
-            <col style="width:12.5%;">
-          </colgroup>
-        """
-        thead_html = """
-          <tr>
-            <th>Sıra</th>
-            <th>Marka</th>
-            <th>Ürün Kodu</th>
-            <th>Açıklama</th>
-            <th>Birim</th>
-            <th>Miktar</th>
-            <th>Birim Fiyat</th>
-            <th>Tutar</th>
-          </tr>
-        """
+    colgroup_html = """
+      <colgroup>
+        <col style="width:6%;">
+        <col style="width:11%;">
+        <col style="width:15%;">
+        <col style="width:32%;">
+        <col style="width:7%;">
+        <col style="width:8%;">
+        <col style="width:12.5%;">
+        <col style="width:12.5%;">
+      </colgroup>
+    """
+    thead_html = """
+      <tr>
+        <th>Sıra</th>
+        <th>Marka</th>
+        <th>Ürün Kodu</th>
+        <th>Açıklama</th>
+        <th>Birim</th>
+        <th>Miktar</th>
+        <th>Birim Fiyat</th>
+        <th>Tutar</th>
+      </tr>
+    """
 
     belge = """<!DOCTYPE html>
 <html lang="tr">
@@ -809,4 +812,3 @@ table.kalemler th {{ background: #2F5597; color: #fff; font-size: 8.5pt; }}
         webbrowser.open(yol.as_uri())
     except Exception as hata:
         messagebox.showerror("Yazdırma Hatası", f"Yazdırma önizlemesi açılamadı:\n{hata}", parent=app.root)
-
